@@ -24,6 +24,61 @@ function caseName(index) {
   return index === 0 ? 'Reported case' : `Edge case ${index}`;
 }
 
+function showDiff(original, candidate) {
+  const before = original ? original.split('\n') : [];
+  const afterLines = candidate ? candidate.split('\n') : [];
+  const diff = document.createDocumentFragment();
+  function append(text, kind = 'context') {
+    const line = document.createElement('span');
+    line.className = `diff-line ${kind}`;
+    const marker = { context: ' ', removed: '−', added: '+' }[kind];
+    line.textContent = `${marker}  ${text}\n`;
+    diff.append(line);
+  }
+
+  let start = 0;
+  let endBefore = before.length;
+  let endAfter = afterLines.length;
+  while (start < endBefore && start < endAfter && before[start] === afterLines[start]) {
+    append(before[start++]);
+  }
+  while (endBefore > start && endAfter > start && before[endBefore - 1] === afterLines[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+
+  const rows = endBefore - start;
+  const columns = endAfter - start;
+  // Bound the line-matching work for large pasted functions.
+  if (rows && columns && rows * columns <= 100000) {
+    const common = Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1));
+    for (let i = rows - 1; i >= 0; i -= 1) {
+      for (let j = columns - 1; j >= 0; j -= 1) {
+        common[i][j] = before[start + i] === afterLines[start + j]
+          ? 1 + common[i + 1][j + 1]
+          : Math.max(common[i + 1][j], common[i][j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < rows || j < columns) {
+      if (i < rows && j < columns && before[start + i] === afterLines[start + j]) {
+        append(before[start + i++]);
+        j += 1;
+      } else if (i < rows && (j === columns || common[i + 1][j] >= common[i][j + 1])) {
+        append(before[start + i++], 'removed');
+      } else {
+        append(afterLines[start + j++], 'added');
+      }
+    }
+  } else {
+    before.slice(start, endBefore).forEach(line => append(line, 'removed'));
+    afterLines.slice(start, endAfter).forEach(line => append(line, 'added'));
+  }
+  before.slice(endBefore).forEach(line => append(line));
+  $('diff').replaceChildren(diff);
+}
+
 async function runSuite(source, cases, isCurrent) {
   const results = [];
   for (const test of cases) {
@@ -80,7 +135,10 @@ function invalidate() {
 }
 
 for (const input of [code, bug, tests]) input.addEventListener('input', invalidate);
-after.addEventListener('input', invalidateVerification);
+after.addEventListener('input', () => {
+  invalidateVerification();
+  showDiff($('before').value, after.value);
+});
 
 for (const demo of demos) {
   const button = document.createElement('button');
@@ -128,6 +186,7 @@ approve.addEventListener('click', async () => {
   $('before').value = original;
   const demoFix = original.trim() === activeDemo?.code ? activeDemo.fix : '';
   after.value = demoFix;
+  showDiff(original, demoFix);
   $('fix-hint').textContent = demoFix ? 'Proposed demo fix' : 'Paste a candidate fix to verify it.';
   $('fix-panel').hidden = false;
 });

@@ -2,6 +2,8 @@
 
 FixProof verifies a fix for one JavaScript function. Paste the function and describe the bug, then approve the reported test case and edge cases together. If the reported assertion fails, compare the original and candidate fix side by side. Every approved test must pass on the candidate before you can download a JSON proof report with the code, tests, results, and UTC verification timestamp.
 
+[Open the live FixProof app](https://harshitajosh.github.io/fixproof/).
+
 ## Run locally
 
 With Node.js 24 or later, run `npm start` and open [FixProof](http://127.0.0.1:3000). There are no packages to install or API keys to configure. Run `npm test` for the browser tests. They use Chrome, Edge, or Chromium. Set `CHROME_PATH` for a custom browser location.

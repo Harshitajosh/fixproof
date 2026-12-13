@@ -5,17 +5,20 @@
 <title>FixProof</title>
 <link rel="stylesheet" href="style.css">
 <main>
-  <header><h1>FixProof</h1><p>Prove a JavaScript fix with the same tests before and after.</p></header>
-  <nav id="demos" aria-label="Key-free demos"></nav>
-  <section>
-    <h2>Function</h2>
+  <header class="hero">
+    <h1>FixProof</h1>
+    <p>Prove a JavaScript fix with the same tests before and after.</p>
+    <nav id="demos" aria-label="Key-free demos"><span>Try a demo</span></nav>
+  </header>
+  <section aria-labelledby="function-heading">
+    <h2 id="function-heading"><span class="step">1</span> Describe the bug</h2>
     <label for="bug">Bug description</label>
     <input id="bug" placeholder="Describe what goes wrong">
     <label for="code">JavaScript function</label>
     <textarea id="code" rows="6" spellcheck="false"></textarea>
   </section>
-  <section>
-    <h2>Proposed tests</h2>
+  <section aria-labelledby="tests-heading">
+    <h2 id="tests-heading"><span class="step">2</span> Approve and run tests</h2>
     <label for="tests">Test cases (JSON)</label>
     <p id="test-hint">Choose a demo or enter an array of cases with <code>args</code> and <code>expected</code>. Put the reported case first, followed by at least one edge case.</p>
     <textarea id="tests" rows="6" spellcheck="false" aria-describedby="test-hint"></textarea>
@@ -23,17 +26,21 @@
     <p id="baseline" role="status"></p>
     <ul id="baseline-cases" hidden></ul>
   </section>
-  <section id="fix-panel" hidden>
-    <h2>Before and after</h2>
+  <section id="fix-panel" aria-labelledby="fix-heading" hidden>
+    <h2 id="fix-heading"><span class="step">3</span> Review and verify the fix</h2>
     <p id="fix-hint"></p>
     <div class="columns">
-      <div><label for="before">Before</label><textarea id="before" rows="6" readonly></textarea></div>
-      <div><label for="after">After</label><textarea id="after" rows="6" spellcheck="false"></textarea></div>
+      <div><label for="before">Original function</label><textarea id="before" rows="6" readonly></textarea></div>
+      <div><label for="after">Candidate fix</label><textarea id="after" rows="6" spellcheck="false"></textarea></div>
     </div>
+    <figure class="diff">
+      <figcaption>Code changes <span><b class="removed">− Removed</b> <b class="added">+ Added</b></span></figcaption>
+      <pre tabindex="0" aria-label="Line-by-line code changes"><code id="diff"></code></pre>
+    </figure>
     <button id="verify">Run approved tests on fix</button>
     <p id="verification" role="status"></p>
     <ul id="verification-cases" hidden></ul>
-    <button id="download" hidden>Download proof report (JSON)</button>
+    <button id="download" class="secondary" hidden>Download proof report (JSON)</button>
   </section>
 </main>
 <script type="module" src="app.js"></script>

@@ -75,7 +75,7 @@ test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, 
   t.after(() => socket.close());
   await once(socket, 'open');
   let nextId = 0;
-  function evaluate(expression) {
+  function command(method, params = {}) {
     const id = ++nextId;
     return new Promise((resolve, reject) => {
       function receive({ data }) {
@@ -85,13 +85,15 @@ test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, 
         const exception = message.result?.exceptionDetails;
         const failure = message.error?.message ?? exception?.exception?.description ?? exception?.text;
         if (failure) reject(new Error(failure));
-        else resolve(message.result.result.value);
+        else resolve(message.result);
       }
       socket.addEventListener('message', receive);
-      socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: {
-        expression, awaitPromise: true, returnByValue: true,
-      } }));
+      socket.send(JSON.stringify({ id, method, params }));
     });
+  }
+  async function evaluate(expression) {
+    const response = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    return response.result.value;
   }
   const status = id => evaluate(`document.getElementById('${id}').dataset.status`);
   const panelHidden = () => evaluate('document.getElementById("fix-panel").hidden');
@@ -111,12 +113,39 @@ test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, 
       assert.equal(await panelHidden(), false);
       assert.equal(await evaluate('document.querySelector("#before").value === document.querySelector("#code").value'), true);
       assert.equal(await evaluate('document.querySelector("#before").value !== document.querySelector("#after").value'), true);
+      assert.equal(await evaluate('Boolean(document.querySelector("#diff .removed") && document.querySelector("#diff .added"))'), true);
       await evaluate('document.querySelector("#verify").click()');
       await until(async () => (await status('verification')) === 'pass');
       assert.equal(await evaluate('document.querySelector("#verification").textContent'), '3 of 3 tests passed.');
       assert.match(await evaluate('document.querySelector("#verification-cases li").textContent'), new RegExp(`received ${expected}`));
     });
   }
+
+  await t.test('the comparison stacks on mobile and keeps long diff lines inside their panel', async () => {
+    await command('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 2, mobile: true });
+    try {
+      const layout = await evaluate(`(() => {
+        const before = document.querySelector('#before');
+        const after = document.querySelector('#after');
+        const original = after.value;
+        after.value += '\\n// <img src=x> ' + 'long'.repeat(100);
+        after.dispatchEvent(new Event('input'));
+        const diff = document.querySelector('.diff pre');
+        const result = {
+          stacked: after.getBoundingClientRect().top > before.getBoundingClientRect().bottom,
+          pageFits: document.documentElement.scrollWidth <= 375,
+          diffScrolls: diff.scrollWidth > diff.clientWidth,
+          literalCode: diff.textContent.includes('<img src=x>') && !diff.querySelector('img'),
+        };
+        after.value = original;
+        after.dispatchEvent(new Event('input'));
+        return result;
+      })()`);
+      assert.deepEqual(layout, { stacked: true, pageFits: true, diffScrolls: true, literalCode: true });
+    } finally {
+      await command('Emulation.clearDeviceMetricsOverride');
+    }
+  });
 
   await t.test('test edits invalidate approval and a passing reported case cannot advance', async () => {
     await evaluate(`(() => {
