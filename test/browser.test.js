@@ -3,11 +3,18 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { createAppServer } from '../server.js';
+
+const projectPath = '/fixproof/';
+const staticFiles = new Map([
+  ['', ['index.html', 'text/html']],
+  ['style.css', ['style.css', 'text/css']],
+  ...['app.js', 'runner.js', 'demos.js'].map(file => [file, [file, 'text/javascript']]),
+]);
 
 const browserPath = [
   process.env.CHROME_PATH,
@@ -25,13 +32,25 @@ async function until(check) {
   throw new Error('Timed out waiting for the browser');
 }
 
-test('FixProof in Chromium', { timeout: 45000 }, async t => {
+test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, async t => {
   assert.ok(browserPath, 'Set CHROME_PATH to run the browser tests');
-  const server = createAppServer();
+  let probeRequests = 0;
+  const server = createServer(async (request, response) => {
+    if (!request.url.startsWith(projectPath)) return response.writeHead(404).end();
+    const path = request.url.slice(projectPath.length);
+    if (path === 'network-probe.js') {
+      probeRequests += 1;
+      return response.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }).end('// probe');
+    }
+    const file = staticFiles.get(path);
+    if (!file) return response.writeHead(404).end();
+    const body = await readFile(new URL(`../${file[0]}`, import.meta.url));
+    response.writeHead(200, { 'Content-Type': file[1] }).end(body);
+  });
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
-  const url = `http://127.0.0.1:${server.address().port}`;
+  const url = `http://127.0.0.1:${server.address().port}${projectPath}`;
   const profile = await mkdtemp(join(tmpdir(), 'fixproof-'));
   const browser = spawn(browserPath, ['--headless', '--no-first-run', '--disable-background-networking',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, url], { stdio: 'ignore', windowsHide: true });
@@ -50,7 +69,7 @@ test('FixProof in Chromium', { timeout: 45000 }, async t => {
   });
   const target = await until(async () => {
     const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    return tabs.find(tab => tab.type === 'page' && tab.url === `${url}/`);
+    return tabs.find(tab => tab.type === 'page' && tab.url === url);
   });
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   t.after(() => socket.close());
@@ -77,6 +96,10 @@ test('FixProof in Chromium', { timeout: 45000 }, async t => {
   const status = id => evaluate(`document.getElementById('${id}').dataset.status`);
   const panelHidden = () => evaluate('document.getElementById("fix-panel").hidden');
   await until(() => evaluate('document.querySelectorAll("#demos button").length === 2'));
+
+  await t.test('loads the stylesheet from the project path', async () => {
+    assert.equal(await evaluate('Boolean(document.querySelector(\'link[rel="stylesheet"]\').sheet)'), true);
+  });
 
   for (const [index, expected] of [true, 5].entries()) {
     await t.test(`demo ${index + 1} fails before the fix and passes after`, async () => {
@@ -122,7 +145,7 @@ test('FixProof in Chromium', { timeout: 45000 }, async t => {
   });
 
   async function run(code, expected, timeout = 1500) {
-    return evaluate(`import('/runner.js').then(({ runTest }) =>
+    return evaluate(`import('./runner.js').then(({ runTest }) =>
       runTest(${JSON.stringify(code)}, { args: [], expected: ${JSON.stringify(expected)} }, ${timeout}))`);
   }
 
@@ -134,14 +157,24 @@ test('FixProof in Chromium', { timeout: 45000 }, async t => {
   });
 
   await t.test('worker cannot access app storage or network', async () => {
+    const probe = `${url}network-probe.js`;
+    assert.equal(await evaluate(`fetch(${JSON.stringify(probe)}).then(response => response.ok)`), true);
+    assert.equal(probeRequests, 1);
     const code = `async () => {
-      let fetched = false;
-      try { await fetch(${JSON.stringify(url)}); fetched = true; } catch {}
-      let database = false;
-      try { indexedDB.open('fixproof'); database = true; } catch {}
-      return [self.origin, typeof localStorage, database, fetched];
+      const blocked = [];
+      for (const attempt of [
+        () => indexedDB.open('fixproof'),
+        () => fetch(${JSON.stringify(probe)}, { mode: 'no-cors' }),
+        () => importScripts(${JSON.stringify(probe)}),
+      ]) {
+        try { await attempt(); blocked.push(false); } catch { blocked.push(true); }
+      }
+      return [self.origin, typeof localStorage, ...blocked];
     }`;
-    assert.equal((await run(code, ['null', 'undefined', false, false])).status, 'pass');
+    assert.deepEqual(await run(code, ['null', 'undefined', true, true, true]), {
+      status: 'pass', actual: ['null', 'undefined', true, true, true],
+    });
+    assert.equal(probeRequests, 1, 'neither worker request reached the server');
   });
 
   await t.test('worker global messages cannot forge a test result', async () => {
