@@ -95,13 +95,13 @@ test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, 
   }
   const status = id => evaluate(`document.getElementById('${id}').dataset.status`);
   const panelHidden = () => evaluate('document.getElementById("fix-panel").hidden');
-  await until(() => evaluate('document.querySelectorAll("#demos button").length === 2'));
+  await until(() => evaluate('document.querySelectorAll("#demos button").length === 3'));
 
   await t.test('loads the stylesheet from the project path', async () => {
     assert.equal(await evaluate('Boolean(document.querySelector(\'link[rel="stylesheet"]\').sheet)'), true);
   });
 
-  for (const [index, expected] of [true, 5].entries()) {
+  for (const [index, expected] of [true, 5, 10].entries()) {
     await t.test(`demo ${index + 1} fails before the fix and passes after`, async () => {
       await evaluate(`document.querySelectorAll('#demos button')[${index}].click()`);
       assert.equal(await panelHidden(), true);
@@ -113,23 +113,32 @@ test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, 
       assert.equal(await evaluate('document.querySelector("#before").value !== document.querySelector("#after").value'), true);
       await evaluate('document.querySelector("#verify").click()');
       await until(async () => (await status('verification')) === 'pass');
-      assert.match(await evaluate('document.querySelector("#verification").textContent'), new RegExp(`received ${expected}`));
+      assert.equal(await evaluate('document.querySelector("#verification").textContent'), '3 of 3 tests passed.');
+      assert.match(await evaluate('document.querySelector("#verification-cases li").textContent'), new RegExp(`received ${expected}`));
     });
   }
 
-  await t.test('edits invalidate approval and a passing baseline cannot advance', async () => {
-    await evaluate(`const original = document.querySelector('#code');
-      original.value = document.querySelector('#after').value;
-      original.dispatchEvent(new Event('input'))`);
+  await t.test('test edits invalidate approval and a passing reported case cannot advance', async () => {
+    await evaluate(`(() => {
+      const field = document.querySelector('#tests');
+      const cases = JSON.parse(field.value);
+      cases[0].expected = 12;
+      cases[1].expected = 99;
+      field.value = JSON.stringify(cases);
+      field.dispatchEvent(new Event('input'));
+    })()`);
     assert.equal(await panelHidden(), true);
+    assert.equal(await evaluate('document.getElementById("download").hidden'), true);
     await evaluate('document.querySelector("#approve").click()');
-    await until(async () => (await status('baseline')) === 'pass');
+    await until(async () => (await status('baseline')) === 'fail');
+    assert.equal(await evaluate('document.querySelector("#baseline-cases li").dataset.status'), 'pass');
     assert.equal(await panelHidden(), true);
   });
 
-  await t.test('a pasted function uses a manually supplied test and fix', async () => {
+  await t.test('a custom fix must pass every approved case to export proof', async () => {
+    const cases = [{ args: [4], expected: 5 }, { args: [0], expected: 1 }];
     await evaluate(`(() => {
-      const fields = { code: 'x => x - 1', bug: 'Should increment', args: '[4]', expected: '5' };
+      const fields = { code: 'x => x - 1', bug: 'Should increment', tests: ${JSON.stringify(JSON.stringify(cases))} };
       for (const [id, value] of Object.entries(fields)) {
         const field = document.getElementById(id);
         field.value = value;
@@ -139,9 +148,45 @@ test('Static FixProof under the GitHub Pages project path', { timeout: 45000 }, 
     })()`);
     await until(async () => (await status('baseline')) === 'fail');
     assert.equal(await evaluate('document.getElementById("after").value'), '');
+    await evaluate(`document.getElementById('after').value = '() => 5';
+      document.getElementById('verify').click()`);
+    await until(async () => (await status('verification')) === 'fail');
+    assert.equal(await evaluate('document.querySelector("#verification").textContent'), '1 of 2 tests passed.');
+    assert.equal(await evaluate('document.getElementById("download").hidden'), true);
     await evaluate(`document.getElementById('after').value = 'x => x + 1;';
       document.getElementById('verify').click()`);
     await until(async () => (await status('verification')) === 'pass');
+
+    const exported = await evaluate(`(async () => {
+      const click = HTMLAnchorElement.prototype.click;
+      try {
+        let anchor;
+        HTMLAnchorElement.prototype.click = function () { anchor = this; };
+        document.getElementById('download').click();
+        const response = await fetch(anchor.href);
+        return { filename: anchor.download, type: response.headers.get('Content-Type'), proof: await response.json() };
+      } finally {
+        HTMLAnchorElement.prototype.click = click;
+      }
+    })()`);
+    assert.equal(exported.filename, 'fixproof-report.json');
+    assert.equal(exported.type, 'application/json');
+    const { proof } = exported;
+    assert.equal(new Date(proof.verifiedAt).toISOString(), proof.verifiedAt);
+    assert.equal(proof.bug, 'Should increment');
+    assert.equal(proof.before, 'x => x - 1');
+    assert.equal(proof.after, 'x => x + 1;');
+    assert.deepEqual(JSON.parse(proof.approvedTestsJson), cases);
+    assert.deepEqual(proof.tests.map(({ args, expected }) => ({ args, expected })), cases);
+    assert.deepEqual(proof.tests.map(entry => entry.before), [
+      { status: 'fail', actualDisplay: '3' }, { status: 'fail', actualDisplay: '-1' },
+    ]);
+    assert.deepEqual(proof.tests.map(entry => entry.after), [
+      { status: 'pass', actualDisplay: '5' }, { status: 'pass', actualDisplay: '1' },
+    ]);
+
+    await evaluate(`document.getElementById('after').dispatchEvent(new Event('input'))`);
+    assert.equal(await evaluate('document.getElementById("download").hidden'), true);
   });
 
   async function run(code, expected, timeout = 1500) {

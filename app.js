@@ -2,11 +2,13 @@ import { demos } from './demos.js';
 import { runTest } from './runner.js';
 
 const $ = id => document.getElementById(id);
-const [code, bug, args, expected, approve, baseline, after, verify, verification] =
-  ['code', 'bug', 'args', 'expected', 'approve', 'baseline', 'after', 'verify', 'verification'].map($);
+const [code, bug, tests, approve, baseline, after, verify, verification, download] =
+  ['code', 'bug', 'tests', 'approve', 'baseline', 'after', 'verify', 'verification', 'download'].map($);
 let activeDemo;
 let approval;
+let report;
 let revision = 0;
+let verificationRevision = 0;
 
 function display(value) {
   if (Object.is(value, -0)) return '-0';
@@ -18,30 +20,67 @@ function display(value) {
   }
 }
 
-function showResult(element, result, expectedValue) {
-  element.dataset.status = result.status;
-  const messages = {
-    pass: 'Passed',
-    fail: 'Failed',
-    error: 'Execution error. Check that the code is a single function that can return a value.',
-    timeout: 'Timed out. The worker was stopped.',
-  };
-  element.textContent = ['pass', 'fail'].includes(result.status)
-    ? `${messages[result.status]}. Expected ${display(expectedValue)}, received ${display(result.actual)}.`
-    : messages[result.status];
+function caseName(index) {
+  return index === 0 ? 'Reported case' : `Edge case ${index}`;
+}
+
+async function runSuite(source, cases, isCurrent) {
+  const results = [];
+  for (const test of cases) {
+    const { status, actual } = await runTest(source, test);
+    if (!isCurrent()) return;
+    results.push(status === 'pass' || status === 'fail' ? { status, actualDisplay: display(actual) } : { status });
+  }
+  return results;
+}
+
+function showResults(element, cases, results) {
+  const passed = results.filter(result => result.status === 'pass').length;
+  element.dataset.status = results.find(({ status }) => status !== 'pass')?.status ?? 'pass';
+  element.textContent = `${passed} of ${cases.length} tests passed.`;
+  const list = $(`${element.id}-cases`);
+  list.replaceChildren();
+  results.forEach(({ status, actualDisplay }, index) => {
+    const item = document.createElement('li');
+    item.dataset.status = status;
+    const messages = {
+      pass: `Passed. Expected ${display(cases[index].expected)}, received ${actualDisplay}.`,
+      fail: `Failed. Expected ${display(cases[index].expected)}, received ${actualDisplay}.`,
+      error: 'Execution error.',
+      timeout: 'Timed out. The worker was stopped.',
+    };
+    item.textContent = `${caseName(index)} (${display(cases[index].args)}) — ${messages[status]}`;
+    list.append(item);
+  });
+  list.hidden = false;
+}
+
+function clearResults(element) {
+  element.textContent = '';
+  delete element.dataset.status;
+  $(`${element.id}-cases`).hidden = true;
+  $(`${element.id}-cases`).replaceChildren();
+}
+
+function invalidateVerification() {
+  verificationRevision += 1;
+  report = undefined;
+  verify.disabled = false;
+  download.hidden = true;
+  clearResults(verification);
 }
 
 function invalidate() {
   revision += 1;
   approval = undefined;
   approve.disabled = false;
-  verify.disabled = false;
-  baseline.textContent = '';
-  verification.textContent = '';
+  clearResults(baseline);
+  invalidateVerification();
   $('fix-panel').hidden = true;
 }
 
-for (const input of [code, bug, args, expected]) input.addEventListener('input', invalidate);
+for (const input of [code, bug, tests]) input.addEventListener('input', invalidate);
+after.addEventListener('input', invalidateVerification);
 
 for (const demo of demos) {
   const button = document.createElement('button');
@@ -51,35 +90,41 @@ for (const demo of demos) {
     activeDemo = demo;
     code.value = demo.code;
     bug.value = demo.bug;
-    args.value = JSON.stringify(demo.args);
-    expected.value = JSON.stringify(demo.expected);
+    tests.value = `[\n${demo.tests.map(test => `  ${JSON.stringify(test)}`).join(',\n')}\n]`;
   });
   $('demos').append(button);
 }
 
 approve.addEventListener('click', async () => {
   invalidate();
-  let test;
+  const testsJson = tests.value;
+  let cases;
   try {
-    test = { args: JSON.parse(args.value), expected: JSON.parse(expected.value) };
-    if (!Array.isArray(test.args)) throw new Error();
+    cases = JSON.parse(testsJson);
+    if (!Array.isArray(cases) || cases.length < 2 ||
+      !cases.every(test => Array.isArray(test?.args) && Object.hasOwn(test, 'expected'))) throw new Error();
   } catch {
     baseline.dataset.status = 'error';
-    baseline.textContent = 'Enter a JSON array for arguments and a JSON value for the expected result.';
+    baseline.textContent = 'Enter at least two JSON test cases, each with an args array and an expected value.';
     return;
   }
+
   const original = code.value;
+  const description = bug.value;
   const run = revision;
   approve.disabled = true;
   baseline.dataset.status = 'running';
-  baseline.textContent = 'Running the original function…';
-  const result = await runTest(original, test);
-  if (run !== revision) return;
+  baseline.textContent = 'Running approved tests on the original function…';
+  const results = await runSuite(original, cases, () => run === revision);
+  if (!results || run !== revision) return;
   approve.disabled = false;
-  showResult(baseline, result, test.expected);
-  if (result.status !== 'fail') return;
+  showResults(baseline, cases, results);
+  if (results[0].status !== 'fail') {
+    baseline.textContent += ' The reported case must fail its assertion to verify a fix.';
+    return;
+  }
 
-  approval = test;
+  approval = { cases, original, description, results, testsJson };
   $('before').value = original;
   const demoFix = original.trim() === activeDemo?.code ? activeDemo.fix : '';
   after.value = demoFix;
@@ -87,22 +132,42 @@ approve.addEventListener('click', async () => {
   $('fix-panel').hidden = false;
 });
 
-let verificationRevision = 0;
-after.addEventListener('input', () => {
-  verificationRevision += 1;
-  verification.textContent = '';
-  verify.disabled = false;
-});
-
 verify.addEventListener('click', async () => {
-  const test = approval;
-  if (!test) return;
+  const approved = approval;
+  if (!approved) return;
+  invalidateVerification();
   const run = verificationRevision;
+  const candidate = after.value;
+  const isCurrent = () => approval === approved && run === verificationRevision;
   verify.disabled = true;
   verification.dataset.status = 'running';
-  verification.textContent = 'Running the approved test on the fix…';
-  const result = await runTest(after.value, test);
-  if (approval !== test || run !== verificationRevision) return;
+  verification.textContent = 'Running the approved tests on the fix…';
+  const results = await runSuite(candidate, approved.cases, isCurrent);
+  if (!results || !isCurrent()) return;
   verify.disabled = false;
-  showResult(verification, result, test.expected);
+  showResults(verification, approved.cases, results);
+  if (!results.every(result => result.status === 'pass')) return;
+
+  report = {
+    verifiedAt: new Date().toISOString(),
+    bug: approved.description,
+    before: approved.original,
+    after: candidate,
+    approvedTestsJson: approved.testsJson,
+    tests: approved.cases.map(({ args, expected }, index) => ({
+      name: caseName(index), args, expected,
+      before: approved.results[index], after: results[index],
+    })),
+  };
+  download.hidden = false;
+});
+
+download.addEventListener('click', () => {
+  if (!report) return;
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'fixproof-report.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });

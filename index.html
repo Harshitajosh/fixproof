@@ -5,7 +5,7 @@
 <title>FixProof</title>
 <link rel="stylesheet" href="style.css">
 <main>
-  <header><h1>FixProof</h1><p>Prove a JavaScript fix with the same test before and after.</p></header>
+  <header><h1>FixProof</h1><p>Prove a JavaScript fix with the same tests before and after.</p></header>
   <nav id="demos" aria-label="Key-free demos"></nav>
   <section>
     <h2>Function</h2>
@@ -15,14 +15,13 @@
     <textarea id="code" rows="6" spellcheck="false"></textarea>
   </section>
   <section>
-    <h2>Proposed test</h2>
-    <p id="test-hint">Choose a demo to load a proposal, or enter your own JSON test.</p>
-    <div class="columns">
-      <div><label for="args">Arguments (JSON array)</label><input id="args" value="[]"></div>
-      <div><label for="expected">Expected return value (JSON)</label><input id="expected" value="null"></div>
-    </div>
-    <button id="approve">Approve and run test</button>
+    <h2>Proposed tests</h2>
+    <label for="tests">Test cases (JSON)</label>
+    <p id="test-hint">Choose a demo or enter an array of cases with <code>args</code> and <code>expected</code>. Put the reported case first, followed by at least one edge case.</p>
+    <textarea id="tests" rows="6" spellcheck="false" aria-describedby="test-hint"></textarea>
+    <button id="approve">Approve and run all tests</button>
     <p id="baseline" role="status"></p>
+    <ul id="baseline-cases" hidden></ul>
   </section>
   <section id="fix-panel" hidden>
     <h2>Before and after</h2>
@@ -31,8 +30,10 @@
       <div><label for="before">Before</label><textarea id="before" rows="6" readonly></textarea></div>
       <div><label for="after">After</label><textarea id="after" rows="6" spellcheck="false"></textarea></div>
     </div>
-    <button id="verify">Run approved test on fix</button>
+    <button id="verify">Run approved tests on fix</button>
     <p id="verification" role="status"></p>
+    <ul id="verification-cases" hidden></ul>
+    <button id="download" hidden>Download proof report (JSON)</button>
   </section>
 </main>
 <script type="module" src="app.js"></script>

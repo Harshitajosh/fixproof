@@ -1,6 +1,6 @@
 # FixProof
 
-FixProof verifies a fix for one JavaScript function. Paste the function and describe the bug, approve a test, and run it. If the assertion fails, compare the original and candidate fix side by side and rerun the same approved test.
+FixProof verifies a fix for one JavaScript function. Paste the function and describe the bug, then approve the reported test case and edge cases together. If the reported assertion fails, compare the original and candidate fix side by side. Every approved test must pass on the candidate before you can download a JSON proof report with the code, tests, results, and UTC verification timestamp.
 
 ## Run locally
 
@@ -19,9 +19,10 @@ With Node.js 24 or later, run `npm start` and open [FixProof](http://127.0.0.1:3
 
 - **Negative parity** checks that `isEven(-2)` returns `true`.
 - **Off-by-one sum** checks that `sum([2, 3])` returns `5`.
+- **Clamp upper bound** checks that `clamp(12, 0, 10)` returns `10`.
 
-Both demos supply a test and a fix. Approve the test to see it fail, then run it against the proposed fix to see it pass.
+Each demo supplies a reported case, two edge cases, and a fix.
 
 ## Limitations
 
-The demos are scripted. For custom code, supply the test arguments and expected return value as JSON, then paste a candidate fix. FixProof checks a single return-value assertion. Code runs in a fresh isolated Web Worker with network access blocked and a 1.5-second timeout. Execution errors and timeouts stop the verification flow.
+The demos are scripted. For custom code, supply a JSON array of cases with `args` and `expected`, starting with the reported case, and paste a candidate fix after the baseline. FixProof checks return values. Each case runs in a fresh isolated Web Worker with network access blocked and a 1.5-second timeout. Execution errors and timeouts cannot count as a passing case or establish the reported assertion failure.
